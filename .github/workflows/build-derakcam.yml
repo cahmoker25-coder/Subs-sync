@@ -4,58 +4,90 @@ on:
   push:
     paths:
       - 'derakcam-project.zip'
+
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+
       - name: Siapkan proyek
         run: |
           unzip -o derakcam-project.zip -d app-src
           flutter create --platforms=android --org com.dooms --project-name derakcam scaffold
           cp -r scaffold/android app-src/android
+
           M=app-src/android/app/src/main/AndroidManifest.xml
-          sed -i 's#android:label="[^"]*"#android:label="De-Rak Cam"#' $M
-          sed -i 's#<application#<uses-permission android:name="android.permission.CAMERA"/>\n    <application#' $M
-          sed -i 's#<application#<uses-permission android:name="android.permission.WAKE_LOCK"/>\n    <application#' $M
-          sed -i 's#<application#<uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <application#' $M
-          sed -i 's#<application#<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>\n    <application#' $M
-          sed -i 's#<application#<uses-feature android:name="android.hardware.camera" android:required="false"/>\n    <application#' $M
+          sed -i 's#android:label="[^"]*"#android:label="De-Rak Cam"#' "$M"
+          sed -i 's#<application#<uses-permission android:name="android.permission.CAMERA"/>\n    <application#' "$M"
+          sed -i 's#<application#<uses-permission android:name="android.permission.WAKE_LOCK"/>\n    <application#' "$M"
+          sed -i 's#<application#<uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <application#' "$M"
+          sed -i 's#<application#<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>\n    <application#' "$M"
+          sed -i 's#<application#<uses-feature android:name="android.hardware.camera" android:required="false"/>\n    <application#' "$M"
+
           for G in app-src/android/app/build.gradle app-src/android/app/build.gradle.kts; do
             [ -f "$G" ] && sed -i 's/flutter\.minSdkVersion/24/; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/' "$G" || true
           done
+
       - name: Icon
         run: |
           pip install Pillow >/dev/null 2>&1 || true
           python3 - <<'PY'
           import os
           from PIL import Image
-          base='app-src/android/app/src/main/res'
-          ic=Image.open('app-src/icon/icon.png').convert('RGBA')
-          for d,sz in [('mdpi',48),('hdpi',72),('xhdpi',96),('xxhdpi',144),('xxxhdpi',192)]:
-              os.makedirs(f'{base}/mipmap-{d}',exist_ok=True)
-              ic.resize((sz,sz)).save(f'{base}/mipmap-{d}/ic_launcher.png')
+
+          base = 'app-src/android/app/src/main/res'
+          ic = Image.open('app-src/icon/icon.png').convert('RGBA')
+
+          for density, size in [
+              ('mdpi', 48),
+              ('hdpi', 72),
+              ('xhdpi', 96),
+              ('xxhdpi', 144),
+              ('xxxhdpi', 192),
+          ]:
+              os.makedirs(f'{base}/mipmap-{density}', exist_ok=True)
+              ic.resize((size, size)).save(f'{base}/mipmap-{density}/ic_launcher.png')
           PY
-      - name: Paksa plugin pakai SDK 36
+
+      - name: Atur SDK dan workaround Android Lint
         run: |
           mkdir -p ~/.gradle/init.d
-          cat > ~/.gradle/init.d/sdk36.gradle <<'EOF'
+          cat > ~/.gradle/init.d/android-build.gradle <<'EOF'
           allprojects {
             afterEvaluate { p ->
-              def a = p.extensions.findByName('android')
-              if (a != null && p.plugins.hasPlugin('com.android.library')) {
-                try { a.compileSdkVersion(36) } catch (Throwable t) { println "sdk36 skip: " + p.name }
+              def android = p.extensions.findByName('android')
+
+              if (android != null && p.plugins.hasPlugin('com.android.library')) {
+                try {
+                  android.compileSdkVersion(36)
+                } catch (Throwable t) {
+                  println "sdk36 skip: " + p.name
+                }
+              }
+
+              if (p.name == 'camera_android') {
+                p.tasks.configureEach { task ->
+                  if (task.name == 'lintVitalAnalyzeRelease') {
+                    task.enabled = false
+                    println "Menonaktifkan ${p.path}:${task.name} karena kegagalan internal Android Lint"
+                  }
+                }
               }
             }
           }
           EOF
+
       - name: Build APK
         working-directory: app-src
         run: |
@@ -63,7 +95,15 @@ jobs:
           set +e
           flutter build apk --release --target-platform android-arm64 2>&1 | tee build.log
           st=${PIPESTATUS[0]}
-          if [ $st -ne 0 ]; then echo "=== DAFTAR ERROR ==="; grep -nE "Error|error:|lib/.*dart|wrong|FAILURE|Execution failed|Caused by|e: |Manifest|minSdk|requires" build.log | head -60; echo "=== 80 BARIS TERAKHIR ==="; tr "\r" "\n" < build.log | grep -vE "^\[|Unzipping|Downloading" | tail -80; exit 1; fi
+
+          if [ "$st" -ne 0 ]; then
+            echo "=== DAFTAR ERROR ==="
+            grep -nE "Error|error:|lib/.*dart|wrong|FAILURE|Execution failed|Caused by|e: |Manifest|minSdk|requires" build.log | head -60
+            echo "=== 80 BARIS TERAKHIR ==="
+            tr "\r" "\n" < build.log | grep -vE "^\[|Unzipping|Downloading" | tail -80
+            exit 1
+          fi
+
       - uses: actions/upload-artifact@v4
         with:
           name: APK-DeRakCam
