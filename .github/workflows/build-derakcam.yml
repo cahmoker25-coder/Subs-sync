@@ -83,6 +83,22 @@ jobs:
             }
           }
           EOF
+      - name: Matikan R8
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/nor8.gradle <<'EOF'
+          allprojects {
+            afterEvaluate { p ->
+              def a = p.extensions.findByName('android')
+              if (a != null && p.plugins.hasPlugin('com.android.application')) {
+                a.buildTypes.configureEach { b ->
+                  try { b.minifyEnabled = false } catch (Throwable t) { println "nor8 skip: " + t }
+                  try { b.shrinkResources = false } catch (Throwable t) { }
+                }
+              }
+            }
+          }
+          EOF
       - name: Build APK
         working-directory: app-src
         run: |
